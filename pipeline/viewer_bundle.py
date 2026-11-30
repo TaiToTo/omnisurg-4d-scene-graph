@@ -40,7 +40,10 @@ DECIMALS = 6
 SIGMA_TO_HALF = 2.0
 PLACEMENT_KEYS = ("glb_centroid", "camera_pos_glb", "camera_forward_glb", "camera_up_glb")
 GEOMETRY_NAMES = {"da3": "Depth Anything 3", "pi3x": "Pi3X"}
-DATASET_NAMES = {"atlas120k": "ATLAS-120k", "cholecseg8k": "CholecSeg8k"}
+DATASET_NAMES = {"atlas120k": "ATLAS-120k", "cholecseg8k": "CholecSeg8k", "custom": "Custom"}
+# A user's own clip (`pipeline.import_clip`) records its class table, its dataset name and its procedure in its
+# manifest.
+CUSTOM = "custom"
 # Procedure names as a reader writes them; ATLAS-120k names its directories in snake case.
 PROCEDURE_NAMES = {
     "adrenalectomy": "Adrenalectomy",
@@ -87,6 +90,8 @@ TRACKS = {
                          True, False, "ANNOTATED FRAME", "tracked from annotation", "cholecseg8k"),
     "atlas_gt": Track("Manual annotation (ATLAS-120k)", "Manual annotation", True, False,
                       "ANNOTATED FRAME", "annotated region", "atlas120k"),
+    "annotation": Track("Manual annotation", "Manual annotation", True, False,
+                        "ANNOTATED FRAME", "annotated region", CUSTOM),
     "gt_tracked": Track("Manual annotation of one frame, tracked", "Annotation, tracked", True, True,
                         "ANNOTATED SEED", "tracked region", None),
     "sam3d": Track("Zero-shot from surface normals, tracked", "Zero-shot", False, True,
@@ -175,8 +180,19 @@ def place_graph(graph: dict, geometry: dict[int, dict]) -> dict:
     return {**graph, "nodes": nodes, "edges": edges}
 
 
-def instrument_ids(dataset: str) -> list[int]:
-    """Return the class ids of a dataset's class table that are tools, which the viewer can hide from the cloud."""
+def instrument_ids(dataset: str, manifest: dict | None = None) -> list[int]:
+    """Return the class ids of a dataset's class table that are tools, which the viewer can hide from the cloud.
+
+    A user's own clip reads its class table from `manifest`.
+
+    Raises:
+        ValueError: a user's own clip has no manifest, or its manifest has no class list.
+    """
+    if dataset == CUSTOM:
+        classes = (manifest or {}).get("classes")
+        if not isinstance(classes, list):
+            raise ValueError("a custom clip's manifest has no `classes` list")
+        return sorted(int(c["id"]) for c in classes if c.get("instrument") is True)
     table = load_table(dataset)
     return sorted(int(cid) for cid, e in table.entries.items() if e.type == ClassType.TOOL)
 
@@ -444,7 +460,7 @@ def check_overlay_names(clip_dir: Path, n: int, tracks: list[str]) -> None:
         raise ValueError(f"{clip_dir.name}: no frame of the clip, 0000 to {n - 1:04d}, reads {', '.join(bad)}")
 
 
-def track_record(clip_dir: Path, track: str, n: int, dataset: str) -> dict:
+def track_record(clip_dir: Path, track: str, n: int, dataset: str, manifest: dict | None = None) -> dict:
     """Describe one track of a clip for `clip.json`: its words and the frames it has files for.
 
     Raises:
@@ -465,7 +481,7 @@ def track_record(clip_dir: Path, track: str, n: int, dataset: str) -> dict:
         raise ValueError(f"{clip_dir.name}: {track} has a scene graph without regions on frames {orphans}")
     return {"id": track, "name": words.name, "short": words.short, "semantic": words.semantic,
             "seeded": words.seeded, "anchor_badge": words.anchor_badge, "tracked_badge": words.tracked_badge,
-            "instrument_ids": instrument_ids(words.dataset) if words.dataset else [],
+            "instrument_ids": instrument_ids(words.dataset, manifest) if words.dataset else [],
             "region_frames": region_frames, "graph_frames": graph_frames,
             "temporal": (clip_dir / "pc_vis" / f"temporal_graph__{track}.json").is_file()}
 
@@ -493,7 +509,7 @@ def bundle_clip(clip_dir: Path, out: Path, tracks: list[str], geometry: str = "d
     if dataset not in DATASET_NAMES:
         raise ValueError(f"{clip_dir.name}: unknown dataset {dataset!r}")
     check_overlay_names(clip_dir, n, tracks)
-    records = [track_record(clip_dir, t, n, dataset) for t in tracks]
+    records = [track_record(clip_dir, t, n, dataset, manifest) for t in tracks]
     remap = (None if clip["cloud_grid"] == clip["overlay_grid"]
              else grid_remap_index(*clip["overlay_grid"], *clip["cloud_grid"]))
     # A hierarchy relates two tracks; one that relates a track left out of the bundle cannot be drawn.
@@ -536,7 +552,7 @@ def bundle_clip(clip_dir: Path, out: Path, tracks: list[str], geometry: str = "d
             shutil.copyfile(_overlay(clip_dir, "hierarchy_frame", i), _mkdir(partial / "hierarchy") / f"{i:04d}.json")
 
         record = {
-            "format": FORMAT, "id": clip_dir.name, "dataset": dataset, "dataset_name": DATASET_NAMES[dataset],
+            "format": FORMAT, "id": clip_dir.name, "dataset": dataset,
             **_source_of(manifest, dataset), "n_frames": n,
             "geometry": {"source": geometry, "name": GEOMETRY_NAMES[geometry], "grid": list(clip["cloud_grid"]),
                          "graphs_built_on": "da3"},
@@ -589,13 +605,25 @@ def _write_track_frame(clip_dir: Path, partial: Path, rec: dict, i: int, clip: d
 
 
 def _source_of(manifest: dict, dataset: str) -> dict:
-    """Return the procedure, the video and a link to it, as the manifest records them."""
+    """Return the dataset's name, the procedure, the video and a link to it, as the manifest records them.
+
+    Raises:
+        ValueError: a user's own clip records a dataset name, a procedure or a video that is not a string.
+    """
+    if dataset == CUSTOM:
+        # The user wrote these names, so they are shown as written; the viewer draws them as text.
+        words = {k: manifest.get(k, "") for k in ("dataset_name", "procedure", "video")}
+        bad = [k for k, v in words.items() if not isinstance(v, str)]
+        if bad:
+            raise ValueError(f"the manifest's {', '.join(bad)} must be text")
+        return {**words, "dataset_name": words["dataset_name"] or DATASET_NAMES[CUSTOM], "source_url": None}
     if dataset == "atlas120k":
         proc, video = manifest.get("procedure", ""), manifest.get("youtube_id", "")
         url = f"https://www.youtube.com/watch?v={video}" if video else None
     else:
         proc, video, url = "cholecystectomy", manifest.get("video_id", ""), None
-    return {"procedure": PROCEDURE_NAMES.get(proc, proc.replace("_", " ").capitalize()), "video": video,
+    return {"dataset_name": DATASET_NAMES[dataset],
+            "procedure": PROCEDURE_NAMES.get(proc, proc.replace("_", " ").capitalize()), "video": video,
             "source_url": url}
 
 

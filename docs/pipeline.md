@@ -22,6 +22,7 @@ a clip holds.
 | | [CholecSeg8k's crop](#the-cholecseg8k-crop-stage) | `pipeline.crop_cholecseg8k` | a cropped copy, `<clip>_crop/`, with `crop_info.json` |
 | | [LapEx](#the-lapex-extraction-stage) | `pipeline.extract_lapex` | `input_images/`, `seg_masks/`, `frame_manifest.json`, one frame per clip; `extraction_summary.json` beside the clips |
 | | [StereoMIS](#the-stereomis-extraction-stage) | `pipeline.extract_stereomis` | `input_images/`, `frame_manifest.json`; no GT masks |
+| | [a user's own clip](#the-import-stage-for-a-users-own-clip) | `pipeline.import_clip` | `input_images/`, `seg_masks/` for the frames with a mask, `frame_manifest.json` with the class table |
 | | [the D4D population](#the-d4d-population) | `pipeline.d4d_census`, then `pipeline.select_d4d_population` | the census; `d4d_meta/population.json` and `clips.txt` |
 | 2 · depth and camera poses | [DA3](#the-depth-stage) | `pipeline.depth` | `exports/mini_npz/results.npz`, `depth_raw/`, `depth_vis/`, `pc_vis/frame_NNNN.glb` |
 | | [DA3 on every clip of a population](#every-clip-of-a-population) | `pipeline.depth_population` | DA3's files without the clouds, for every clip |
@@ -54,7 +55,9 @@ A clip is a directory with these files:
   ATLAS-120k mask holds the class id of each pixel, as `NNNNNN_class.png`.
   A CholecSeg8k mask holds the class colour of each pixel, as
   `NNNNNN_color_mask.png`. A LapEx mask holds the grey level of each
-  pixel's class, as `NNNNNN_class.png`.
+  pixel's class, as `NNNNNN_class.png`. A user's own clip's mask holds the
+  class id of each pixel, as `NNNNNN_class.png`, with the class table in
+  the manifest.
 - `frame_manifest.json`: the clip's record, written by the stage that took
   the clip from its dataset. Its `dataset` key names the dataset; a
   manifest without one belongs to CholecSeg8k.
@@ -494,6 +497,66 @@ clips and specimens, and gives `A`, `B`, `C` or `undecided`, as its module
 says. It refuses outputs scored on other regions, over other answer
 pixels, by other code, or on other pairs.
 
+## The import stage for a user's own clip
+
+```bash
+python -m pipeline.import_clip --frames /path/to/frames --fps 2 --out /path/to/clips --name my_clip \
+    [--masks /path/to/masks --mask-encoding id --classes classes.csv] \
+    [--dataset-name "My dataset"] [--procedure "Esophagectomy"] [--video case_01] [--overwrite]
+```
+
+The stage turns a user's own frames, and masks if there are any, into a
+clip that the later stages read. It is the extraction stage for a video
+that belongs to no dataset this repository knows. The user gives:
+
+- `--frames`: a directory of PNG or JPEG images, one per frame. Their names
+  sort in time order. Cut the frames to the endoscope's view first: the
+  depth stage turns a black border into points.
+- `--fps`: the rate of the given frames, not of the video they came from.
+  A frame every half second is `--fps 2`. Each frame's time is its index
+  divided by this rate.
+- `--masks`, optional: a directory of PNG masks. A mask has the stem of its
+  frame, `t0001.png` for `t0001.jpg`, and may be given for every frame or
+  for some. `--mask-encoding id` reads one channel, each pixel a class id,
+  or a palette PNG's indices as ids; `rgb` reads three channels, or a
+  palette PNG's colours, each pixel the colour of its class.
+- `--classes`, with the masks: a CSV with the header `id,name,r,g,b` and an
+  optional column `instrument`, 1 for a tool the viewer can hide. Id 0 is
+  background, whether the table lists it or not. In an RGB mask, black is
+  id 0 unless the table gives black to a class.
+
+The clip holds:
+
+- `input_images/NNNNNN.png`: the frames, numbered from 0 in name order.
+- `seg_masks/NNNNNN_class.png`: each mask as class ids, 8-bit, or 16-bit
+  when an id exceeds 255.
+- `frame_manifest.json`: `dataset` is `custom`; the class table under
+  `classes`; the dataset's name, the procedure and the video as given; and
+  per frame its source file, its time in `timestamp_sec` and whether it has
+  a mask in `has_gt`.
+
+The stage refuses:
+
+- fewer than two frames, two images with one stem, or frames of different
+  sizes;
+- a mask that is not a PNG, a mask without a frame of its stem, or a mask
+  of another size than its frame;
+- an id mask that is neither one channel nor a palette, an RGB mask that
+  is neither three channels nor a palette, or a mask that holds an id or a
+  colour the class table does not list;
+- a class table without a column of `id,name,r,g,b`, without a class, with
+  an id or a colour given twice, an id outside 0 to 65535, a colour outside
+  0 to 255, or an `instrument` other than 0 or 1;
+- masks without `--mask-encoding` and `--classes`, or `--classes` without
+  masks;
+- an `--fps` that is not positive;
+- a clip already under `--out`, unless `--overwrite` is given.
+
+The clip is written to a hidden directory and moved in only once every
+file is written, so a refused import leaves no clip.
+
+`python -m pipeline.import_clip --help` lists the options.
+
 ## The depth stage
 
 ```bash
@@ -518,7 +581,7 @@ longest side (`--process-res`). It writes into the clip:
 The stage refuses:
 
 - a clip without `crop_info.json`, unless it is an ATLAS-120k, a StereoMIS,
-  a D4D or a LapEx clip: a CholecSeg8k clip before the crop stage;
+  a D4D, a LapEx or a user's own clip: a CholecSeg8k clip before the crop stage;
 - a clip that already holds the stage's output. `--overwrite` replaces the
   stage's own files and leaves every other file;
 - an image OpenCV cannot read, unless `--no-glb` is given.
@@ -989,7 +1052,9 @@ writes into `pc_vis/`:
   tracks. The export stage does not write it yet.
 
 `--tracks` names the tracks the viewer offers, in its order: `cholecseg8k`,
-`atlas_gt`, `gt_tracked`, `sam3d` or `sam3d_edge`. `--geometry` names the
+`atlas_gt`, `annotation`, `gt_tracked`, `sam3d` or `sam3d_edge`. `annotation`
+is the masks of a user's own clip
+([The import stage for a user's own clip](#the-import-stage-for-a-users-own-clip)). `--geometry` names the
 reconstruction whose clouds the viewer draws, `da3` or `pi3x`. Under
 `--out` the stage writes:
 
@@ -1026,8 +1091,10 @@ The stage refuses:
 - a clip whose manifest does not list one frame per image, or does not give
   DA3's grid, the geometry source's grid, a frame's placement, or DA3's
   camera axes under `--geometry pi3x`;
-- a clip whose frames' times cannot be made, or whose dataset is neither
-  `atlas120k` nor `cholecseg8k`;
+- a clip whose frames' times cannot be made, or whose dataset is not
+  `atlas120k`, `cholecseg8k` or `custom`;
+- a `custom` clip whose manifest has no `classes` list, or whose dataset
+  name, procedure or video is not text;
 - a frame without its cloud, a cloud that is not a GLB of one float32 point
   list, or a cloud without one point per pixel;
 - an unknown track, a track named twice, a track of another dataset's
