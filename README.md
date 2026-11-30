@@ -19,6 +19,8 @@ IPCAI 2027.
 - [Where to start](#where-to-start): which page to read for what
 - [What is where](#what-is-where): the folders, by what they do
 - [Install](#install) and [Tests](#tests)
+- [Run it on your own clip](#run-it-on-your-own-clip): your frames and
+  masks, through depth, tracking and scene graphs, to the viewer
 - [Paper](#paper) and [What this release holds](#what-this-release-holds)
 - [License](#license)
 
@@ -47,6 +49,7 @@ The figure's other measurements are not in this repository.
 - To run the pipeline: [Install](#install) below, then
   [`docs/pipeline.md`](docs/pipeline.md), which lists the stages in the
   order they run.
+- To see your own video in 3D: [Run it on your own clip](#run-it-on-your-own-clip).
 - To change the code: [`docs/review.md`](docs/review.md), the rules a
   change is reviewed against.
 
@@ -151,6 +154,71 @@ git -C /path/to/d4d checkout efe12d26
 pip install -e ".[d4d]"
 export PYTHONPATH=/path/to/d4d
 ```
+
+## Run it on your own clip
+
+A clip of your own video goes through the same stages as a dataset's clip.
+You need the frames as images, cut to the endoscope's view, and, if you
+have them, masks with a class table. The commands below take a clip from
+its frames to the viewer; each stage's section in
+[`docs/pipeline.md`](docs/pipeline.md) says what it reads, writes and
+refuses.
+
+```bash
+# 1. Import the frames, and the masks with their class table.
+python -m pipeline.import_clip --frames my_frames/ --fps 2 --out clips --name my_clip \
+    --masks my_masks/ --mask-encoding id --classes classes.csv --procedure "Esophagectomy"
+# 2. Depth and camera poses.
+python -m pipeline.depth --input-dir clips --clips my_clip
+python -m pipeline.point_clouds --input-dir clips --clips my_clip
+python -m pipeline.pi3x --input-dir clips --clips my_clip
+# 3. Carry the mask of the centre frame through the clip with SAM 3.
+python -m pipeline.seed_from_masks --input-dir clips --clips my_clip --seeds-root seeds \
+    --rule both_ways_from_centre
+python -m pipeline.track --input-dir clips --clips my_clip --tracks-root tracks --tag mine \
+    --rule both_ways_from_centre --sam-input rgb --track-base rgb --seed-labels seeds
+# 4. The scene graphs: of the masked frames, and of the masks carried to every frame.
+python -m pipeline.export --input-dir clips --clips my_clip --track annotation
+python -m pipeline.export --input-dir clips --clips my_clip --track gt_tracked \
+    --tracks-root tracks --tag track_rgb_mine
+# 5. The viewer, at http://localhost:5180.
+python -m pipeline.viewer_bundle --input-dir clips --out site/data --clips my_clip \
+    --tracks gt_tracked annotation --geometry pi3x
+cd viewer && npm ci && VIEWER_DATA=../site/data npm run dev
+```
+
+What each input is:
+
+- `--frames`: one image per frame, PNG or JPEG, whose names sort in time
+  order. A black border around the endoscope's view becomes points, so
+  cut it off first.
+- `--fps`: the rate of the frames you give, not of the video. A frame
+  every half second is `--fps 2`.
+- `--masks`: one PNG per masked frame, with the stem of its frame. Masks
+  may cover every frame or only some. `--mask-encoding id` reads each
+  pixel's class id, or a palette PNG's index; `rgb` reads each pixel's
+  class colour.
+- `--classes`: a CSV with the header `id,name,r,g,b,instrument`. Id 0 is
+  background. `instrument` is 1 for a tool, which the viewer can hide.
+
+```csv
+id,name,r,g,b,instrument
+1,Instrument,184,61,245,1
+6,Esophagus,253,189,0,0
+27,Right recurrent laryngeal nerve,218,161,69,0
+```
+
+Step 3 seeds the frame the rule picks: the centre frame under
+`both_ways_from_centre`, the first under `forward_from_first`. That frame
+needs a mask. The tracking stage downloads SAM 3, `facebook/sam3`, from
+Hugging Face on first use; accept its terms on the model page if Hugging
+Face asks.
+
+Without masks, import the frames alone. The tracking stage then cuts the
+seed itself from the surface normals, which needs SAM's ViT-H weights
+(`--sam-input normal_edge --sam-ckpt sam_vit_h_4b8939.pth`, without
+`--seed-labels`). The export stage then writes the `sam3d_edge` track in
+place of the two tracks of step 4.
 
 ## Tests
 
