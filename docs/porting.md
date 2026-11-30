@@ -17,7 +17,7 @@ no check is recorded.
 | extraction and crop | ATLAS-120k, CholecSeg8k, LapEx, StereoMIS, the D4D census and population | ATLAS-120k's 339 clips: the names and frames of the workbench's replay of the split at the cuts. Its 276 clips without a cut: the workbench's frames and masks, byte for byte. The CholecSeg8k crop and 13 of the 27 CholecSeg8k clips: the workbench's bytes. LapEx's 735 clips: the workbench's frames and masks, and its manifests apart from `depth_info`. The D4D census: every field it writes equal to the workbench's census on the 271 clips. The D4D population: the same bytes from the ported census as from the workbench's |
 | depth | DA3, Pi3X, point clouds, the population drivers, the D4D depth stage | DA3, point clouds and Pi3X: the workbench's bytes on the GPU machine, on three clips. DA3 also on the 25 LapEx clips whose border the workbench did not fill, and on the 276 ATLAS-120k clips without a cut: the workbench's depth fingerprints (`atlas120k_meta/depth_manifest.json`). The D4D depth stage: the workbench's bytes on the GPU machine, on the six sides of three clips |
 | segmentation and tracking | `track`, `per_frame`, `condition_population`, the D4D seed stage | `track` and `per_frame`: the workbench's bytes on the GPU machine, on three clips. The D4D seed stage, with `--keep-edge-ring`: the workbench's bytes on the six sides the D4D depth stage was compared on. `condition_population`: the workbench's commands, for 43 conditions. The 40 segmenter inputs that `tests/test_render_outputs_are_pinned.py` pins: the workbench's, rendered with each case's ring setting |
-| export | `pipeline/export`, `pipeline/export_labels`, `surgical_core/pointcloud`, and the viewer's provenance, regions, scene graphs and graphs through time; the tracks `atlas_gt`, `sam3d` and `sam3d_edge` | Every file the stage writes: the workbench's bytes, on the CPU, on two clips. `atlas_gt`: 31 and 159 files. `sam3d` and `sam3d_edge`, from the workbench's tracking conditions: 32 and 160 files each. `pipeline.viewer_bundle` accepts both clips with the three tracks, on DA3's clouds and on Pi3X's |
+| export | `pipeline/export`, `pipeline/export_labels`, `surgical_core/pointcloud`, and the viewer's provenance, regions, scene graphs and graphs through time; the tracks `atlas_gt`, `sam3d`, `sam3d_edge` and `gt_tracked` | Every file the stage writes: the workbench's bytes, on the CPU, on two clips. `atlas_gt`: 31 and 159 files. `sam3d` and `sam3d_edge`, from the workbench's tracking conditions: 32 and 160 files each. `gt_tracked`, from the workbench's `track_rgb_t12_gtseed`: 31 and 159 files. `pipeline.viewer_bundle` accepts both clips with the three tracks, on DA3's clouds and on Pi3X's |
 | viewer | `viewer/`, `pipeline/viewer_bundle` | — (new: the workbench's demo read other files) |
 
 The three depth stages were compared on
@@ -53,8 +53,9 @@ The export stage was compared on copies of the workbench's
 `gastric_surgery__4FHGGFZsPzw__gt_0005`, of 79 frames, without their
 overlays. The workbench ran `scripts/export_viewer_dataset.py` and
 `scripts/build_temporal_graph.py` at commit `d6524c99`. `sam3d` read the
-workbench's condition `track_rgb_t17_op_normal_tr_pps8`, and `sam3d_edge`
-read `track_rgb_t17_op_edge_tr_pps8`. The workbench also wrote each frame's
+workbench's condition `track_rgb_t17_op_normal_tr_pps8`, `sam3d_edge`
+read `track_rgb_t17_op_edge_tr_pps8`, and `gt_tracked` read
+`track_rgb_t12_gtseed`. The workbench also wrote each frame's
 text, which the port does not ("Byte equality exceptions").
 
 ## Not ported yet
@@ -64,7 +65,6 @@ text, which the port does not ("Byte equality exceptions").
     CholecT50, the shapes its class names fix, and the timeline of phases,
     actions and tools. The stage refuses a manifest whose frames record a
     phase, a triplet or a tool;
-  - the `gt_tracked` track, which waits on "Conditions seeded from GT";
   - each frame's text, `text_frame_NNNN__<track>.json`, which the bundle
     stage does not read;
   - each frame's hierarchy between the `cholecseg8k` and `sam3d` tracks,
@@ -280,7 +280,10 @@ Each question says what it blocks and where its answer is written.
   Decided on 2026-10-12: the seed stays on `frames[n // 2]` under
   `both_ways_from_centre` and on frame 0 under `forward_from_first`, for a
   GT seed and a SAM seed alike, and the population is chosen so that both
-  frames carry GT (`docs/pipeline.md`, "A clip"). CholecSeg8k's windows
+  frames carry GT (`docs/pipeline.md`, "A clip"). `pipeline.seed_from_masks`
+  places a seed by that decision for a user's own clip, one region per
+  class; the workbench's `t12_gtseed` seeds were connected components, so
+  it does not answer this question. CholecSeg8k's windows
   moved for it (`cholecseg8k_meta/README.md`); ATLAS-120k's clips carry GT
   on every frame. Open: which code places a GT seed, and how the evaluator
   scores it. Blocks: measuring the `t12_*` conditions again, with the

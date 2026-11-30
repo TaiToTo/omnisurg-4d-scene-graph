@@ -980,8 +980,8 @@ python -m pipeline.track --input-dir /path/to/clips --tracks-root /path/to/track
 ## The export stage
 
 ```bash
-python -m pipeline.export --input-dir /path/to/clips --clips <clip> ... --track atlas_gt [--overwrite]
-python -m pipeline.export --input-dir /path/to/clips --clips <clip> ... --track sam3d \
+python -m pipeline.export --input-dir /path/to/clips --clips <clip> ... --track atlas_gt|annotation [--overwrite]
+python -m pipeline.export --input-dir /path/to/clips --clips <clip> ... --track sam3d|sam3d_edge|gt_tracked \
     --tracks-root /path/to/tracks --tag track_rgb_<tag> [--overwrite]
 ```
 
@@ -1000,10 +1000,20 @@ stage reads. It reads DA3's bundle, each frame's DA3 cloud,
   clip, so a region keeps one id and one colour.
 - `sam3d_edge`: the same, for a seed cut from the normals with the edges
   burnt in (`--sam-input normal_edge`).
+- `annotation`: a user's own clip's masks, read with the class table its
+  manifest records ([The import stage for a user's own clip](#the-import-stage-for-a-users-own-clip)).
+  The frames with a mask are anchors; the others have no regions.
+- `gt_tracked`: a condition seeded from the clip's own masks, either by
+  `pipeline.seed_from_masks` ([The seeds from a user's own masks](#the-seeds-from-a-users-own-masks))
+  or by the workbench. Its regions are renumbered as `sam3d`'s are. Each
+  region is named after the class that covers most of it on the seed
+  frame, numbered when one class has several regions; a region over
+  background alone keeps `obj N`. Each region keeps its own colour, so two
+  regions of one class stay apart through time.
 
 `pipeline.export_labels.annotation_labels` reads a dataset's GT masks, with
-one reader per dataset, chosen by the manifest's `dataset` key. A dataset is
-added there.
+one reader per dataset, chosen by the manifest's `dataset` key: `atlas120k`
+or `custom`. A dataset is added there.
 
 For each labelled frame, the stage writes into `pc_vis/`:
 
@@ -1025,8 +1035,8 @@ For the track, it writes:
 - `temporal_graph__<track>.json`: the scene graphs through time. A node
   lists the frames it is on and its series; a relation lists the frames it
   holds on. Its timeline of phases, actions and tools is empty.
-- `track_source__<track>.json`, for `sam3d` and `sam3d_edge`: the
-  condition's directory and its `seed_info.json`. The overlays' names do
+- `track_source__<track>.json`, for `sam3d`, `sam3d_edge` and
+  `gt_tracked`: the condition's directory and its `seed_info.json`. The overlays' names do
   not say which condition they show.
 
 The stage refuses:
@@ -1036,14 +1046,18 @@ The stage refuses:
 - a manifest whose frames are not the bundle's, in order, or whose frames
   record a phase, a triplet or a tool, which the graph through time would
   leave out;
-- `atlas_gt` on a clip of another dataset; a clip whose GT flags disagree
-  with the masks on disk (`evalkit.inputs.gt_frames`), with no GT frame, or
-  with a mask id the class table lacks;
+- `atlas_gt` or `annotation` on a clip of another dataset; a clip whose GT
+  flags disagree with the masks on disk (`evalkit.inputs.gt_frames`), with
+  no GT frame, or with a mask id the class table lacks; a `custom` clip
+  whose manifest has no `classes` list;
 - for `sam3d` and `sam3d_edge`, a condition without `seed_info.json`; whose
   seed the tracking stage did not cut with SAM, or cut from another input
   than the track's; whose seed frame is not a labelled frame; or whose label
   files are not `label_NNNN.npy` of the clip's frames, are not the frames
   its record lists, or are not integer maps on DA3's grid;
+- for `gt_tracked`, the same checks of the condition, except that the seed
+  must come from a mask (`seed_source` `external` or `gt`), and a seed
+  frame without the clip's annotation, whose regions cannot be named;
 - a labelled frame without `glb_centroid`, or whose cloud holds another
   number of points than the frame has pixels of valid depth;
 - a track with no foreground label on any frame, which would have no scene

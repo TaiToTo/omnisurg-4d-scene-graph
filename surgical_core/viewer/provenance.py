@@ -27,6 +27,8 @@ class Pipeline:
 # Each track the export stage writes, by name.
 PIPELINES: dict[str, Pipeline] = {
     "atlas_gt": Pipeline(anchor_origin="atlas120k_annotation"),
+    "annotation": Pipeline(anchor_origin="user_annotation"),
+    "gt_tracked": Pipeline(anchor_origin="gt_seed", propagator="sam3"),
     "sam3d": Pipeline(anchor_origin="normal_map+sam", propagator="sam3"),
     "sam3d_edge": Pipeline(anchor_origin="normal_edge_map+sam", propagator="sam3"),
 }
