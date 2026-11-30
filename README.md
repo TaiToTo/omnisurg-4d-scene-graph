@@ -176,7 +176,9 @@ Fig. 2 point into the submitted manuscript, which is under review.
 
 - The pipeline's stages: the extraction of ATLAS-120k, CholecSeg8k,
   StereoMIS and D4D clips; depth and camera poses from Depth Anything 3 and
-  Pi3X; and the tracking of the first frame's regions with SAM 3.
+  Pi3X; the tracking of the first frame's regions with SAM 3; and the
+  export of ATLAS-120k's annotation and of the tracked regions as the scene
+  graphs the viewer reads.
 - The two scorers: `evalkit` for the tracked regions and
   `trajectory_eval` for the camera paths. Each score records the hash of
   the code that made it, `eval_code_sha` or `trajectory_code_sha`, and two
@@ -186,10 +188,10 @@ Fig. 2 point into the submitted manuscript, which is under review.
 - The viewer, a web page that steps through a clip's point clouds, regions
   and scene graphs.
 
-This release leaves out parts the paper reports: the export stage, which
-builds the scene graphs the viewer reads; the depth scores; the
-reprojection measurements; the counts of a graph's statements; the exits
-told from tracking losses; and the paper's tables.
+This release leaves out parts the paper reports: the scene graphs of
+CholecSeg8k's annotation; the depth scores; the reprojection measurements;
+the counts of a graph's statements; the exits told from tracking losses;
+and the paper's tables.
 [`docs/porting.md`](docs/porting.md) says what each part was checked
 against.
 

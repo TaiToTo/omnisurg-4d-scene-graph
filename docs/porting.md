@@ -17,6 +17,7 @@ no check is recorded.
 | extraction and crop | ATLAS-120k, CholecSeg8k, LapEx, StereoMIS, the D4D census and population | ATLAS-120k's 339 clips: the names and frames of the workbench's replay of the split at the cuts. Its 276 clips without a cut: the workbench's frames and masks, byte for byte. The CholecSeg8k crop and 13 of the 27 CholecSeg8k clips: the workbench's bytes. LapEx's 735 clips: the workbench's frames and masks, and its manifests apart from `depth_info`. The D4D census: every field it writes equal to the workbench's census on the 271 clips. The D4D population: the same bytes from the ported census as from the workbench's |
 | depth | DA3, Pi3X, point clouds, the population drivers, the D4D depth stage | DA3, point clouds and Pi3X: the workbench's bytes on the GPU machine, on three clips. DA3 also on the 25 LapEx clips whose border the workbench did not fill, and on the 276 ATLAS-120k clips without a cut: the workbench's depth fingerprints (`atlas120k_meta/depth_manifest.json`). The D4D depth stage: the workbench's bytes on the GPU machine, on the six sides of three clips |
 | segmentation and tracking | `track`, `per_frame`, `condition_population`, the D4D seed stage | `track` and `per_frame`: the workbench's bytes on the GPU machine, on three clips. The D4D seed stage, with `--keep-edge-ring`: the workbench's bytes on the six sides the D4D depth stage was compared on. `condition_population`: the workbench's commands, for 43 conditions. The 40 segmenter inputs that `tests/test_render_outputs_are_pinned.py` pins: the workbench's, rendered with each case's ring setting |
+| export | `pipeline/export`, `pipeline/export_labels`, `surgical_core/pointcloud`, and the viewer's provenance, regions, scene graphs and graphs through time; the tracks `atlas_gt`, `sam3d` and `sam3d_edge` | Every file the stage writes: the workbench's bytes, on the CPU, on two clips. `atlas_gt`: 31 and 159 files. `sam3d` and `sam3d_edge`, from the workbench's tracking conditions: 32 and 160 files each. `pipeline.viewer_bundle` accepts both clips with the three tracks, on DA3's clouds and on Pi3X's |
 | viewer | `viewer/`, `pipeline/viewer_bundle` | — (new: the workbench's demo read other files) |
 
 The three depth stages were compared on
@@ -47,12 +48,28 @@ not compared:
 - `--keep-edge-ring`, which `ch_edge_center` and `ch_edge_perframe` most
   likely used.
 
+The export stage was compared on copies of the workbench's
+`adrenalectomy__16GPCUPkXYQ__gt_0004`, of 15 frames, and
+`gastric_surgery__4FHGGFZsPzw__gt_0005`, of 79 frames, without their
+overlays. The workbench ran `scripts/export_viewer_dataset.py` and
+`scripts/build_temporal_graph.py` at commit `d6524c99`. `sam3d` read the
+workbench's condition `track_rgb_t17_op_normal_tr_pps8`, and `sam3d_edge`
+read `track_rgb_t17_op_edge_tr_pps8`. The workbench also wrote each frame's
+text, which the port does not ("Byte equality exceptions").
+
 ## Not ported yet
 
-- **The export stage**: the regions, scene graphs, hierarchies and graphs
-  through time that `pipeline.viewer_bundle` reads, with the `surgical_core`
-  modules they need. Its byte check needs a clip whose tracking labels the
-  workbench holds.
+- **The export stage's other tracks and overlays.** These are not ported:
+  - the `cholecseg8k` track, with what only it uses: the action edges from
+    CholecT50, the shapes its class names fix, and the timeline of phases,
+    actions and tools. The stage refuses a manifest whose frames record a
+    phase, a triplet or a tool;
+  - the `gt_tracked` track, which waits on "Conditions seeded from GT";
+  - each frame's text, `text_frame_NNNN__<track>.json`, which the bundle
+    stage does not read;
+  - each frame's hierarchy between the `cholecseg8k` and `sam3d` tracks,
+    `hierarchy_frame_NNNN.json`, with the `surgical_core` module `cholec`
+    that both need.
 - **The paper's tables**: the claims grid.
 - **D4D's endpoint displacement check**, which compares the direction and
   size of each method's camera motion over a clip with the curated poses'.
@@ -225,6 +242,13 @@ only:
 - **Five masked StereoMIS clips of `P2_0`.** The workbench's depth stage
   took their black paint for a border and filled it (`border_inpaint:
   true`); the ported stage fills none, so their depth differs.
+- **The export stage's text frames.** The workbench writes each frame's
+  scene graph again as text, `text_frame_NNNN__<track>.json`. The port
+  writes none ("Not ported yet").
+- **A pixel whose depth is positive but not above `DEPTH_MIN`.** The export
+  stage counts depth as valid above `DEPTH_MIN`
+  (`surgical_core/geometry/valid.py`). The workbench's export counted any
+  positive depth. No compared frame holds such a pixel.
 - **The Pi3X clouds of `P1__clip_0001`.** The workbench ran Pi3X on it
   without `--max-points`; the ported driver thins every cloud to 60,000
   points, which leaves the poses alone.

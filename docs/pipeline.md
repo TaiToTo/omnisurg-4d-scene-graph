@@ -35,7 +35,7 @@ a clip holds.
 | | [the experiment plan](#the-experiment-plan) | `pipeline.experiment_plan` | nothing: it checks the plan and prints commands |
 | | [the granularity conditions](#the-granularity-conditions) | `pipeline.per_frame`, `evalkit.tools.kmerge`, `pipeline.track` | conditions merged to K regions |
 | | [D4D: the seed regions of the frame nearest to each side's scan](#the-d4d-depth-and-seed-stages) | `pipeline.d4d_seed` | `--out`: the regions, `.npy`, and their record, `.json`, one pair per side |
-| 4 · the scene graphs | the export stage | — ([What this release holds](../README.md#what-this-release-holds)) | in `pc_vis/`: each track's regions and scene graph on each frame, and its graph through time; each frame's hierarchy between two tracks |
+| 4 · the scene graphs | [the export stage](#the-export-stage) | `pipeline.export` | in `pc_vis/`: each track's regions and scene graph on each frame, and its graph through time |
 | 5 · the viewer | [the viewer bundle](#the-viewer-bundle-stage) | `pipeline.viewer_bundle` | `<out>/catalog.json`, `<out>/<clip>/` |
 
 The evaluator scores the labels of step 3, apart from the D4D seed
@@ -888,6 +888,88 @@ python -m pipeline.track --input-dir /path/to/clips --tracks-root /path/to/track
   clip has GT objects is GT-informed, so the tools compare it only with
   other GT-informed conditions.
 
+## The export stage
+
+```bash
+python -m pipeline.export --input-dir /path/to/clips --clips <clip> ... --track atlas_gt [--overwrite]
+python -m pipeline.export --input-dir /path/to/clips --clips <clip> ... --track sam3d \
+    --tracks-root /path/to/tracks --tag track_rgb_<tag> [--overwrite]
+```
+
+The stage turns one track's labels into the overlays that the viewer bundle
+stage reads. It reads DA3's bundle, each frame's DA3 cloud,
+`pc_vis/frame_NNNN.glb`, and the cloud's `glb_centroid` in the manifest.
+`--track` names the labels:
+
+- `atlas_gt`: the clip's GT masks, read through ATLAS-120k's class table
+  as the evaluator finds and reads them. Every frame is an anchor.
+- `sam3d`: a condition the tracking stage wrote under
+  `<tracks-root>/<clip>/<tag>/`, whose seed was cut from the normals
+  (`--sam-input normal`). `--tag` is the condition's directory, as the
+  evaluator's `--tag` is. The seed frame is the anchor, and every other
+  frame is carried from it. The regions are renumbered from 1 across the
+  clip, so a region keeps one id and one colour.
+- `sam3d_edge`: the same, for a seed cut from the normals with the edges
+  burnt in (`--sam-input normal_edge`).
+
+`pipeline.export_labels.annotation_labels` reads a dataset's GT masks, with
+one reader per dataset, chosen by the manifest's `dataset` key. A dataset is
+added there.
+
+For each labelled frame, the stage writes into `pc_vis/`:
+
+- `seg_frame_NNNN__<track>.json`: the frame's regions. `vertex_seg` holds
+  one label per point of the frame's cloud, in the cloud's order. `classes`
+  names each label present and gives its colour. `provenance` says whether
+  the frame is an anchor or was carried, and from which frame. The image
+  and the colour of each pixel's label are kept for the viewer's 2D panel.
+- `graph_frame_NNNN__<track>.json`, for a frame with a foreground label:
+  the frame's scene graph. A node is a label: its centroid in the frame's
+  cloud, its size, its axes, a shape class (tube, sheet or blob), and its
+  median depth over the frame's. An edge joins each ordered pair of nodes
+  with the camera axis closest to the direction between them: `right`,
+  `left`, `above`, `below`, `front` or `behind`. The pixels on the seam
+  between two labels are left out of every node.
+
+For the track, it writes:
+
+- `temporal_graph__<track>.json`: the scene graphs through time. A node
+  lists the frames it is on and its series; a relation lists the frames it
+  holds on. Its timeline of phases, actions and tools is empty.
+- `track_source__<track>.json`, for `sam3d` and `sam3d_edge`: the
+  condition's directory and its `seed_info.json`. The overlays' names do
+  not say which condition they show.
+
+The stage refuses:
+
+- a clip without a manifest, DA3's bundle, an image of a labelled frame or
+  its cloud;
+- a manifest whose frames are not the bundle's, in order, or whose frames
+  record a phase, a triplet or a tool, which the graph through time would
+  leave out;
+- `atlas_gt` on a clip of another dataset; a clip whose GT flags disagree
+  with the masks on disk (`evalkit.inputs.gt_frames`), with no GT frame, or
+  with a mask id the class table lacks;
+- for `sam3d` and `sam3d_edge`, a condition without `seed_info.json`; whose
+  seed the tracking stage did not cut with SAM, or cut from another input
+  than the track's; whose seed frame is not a labelled frame; or whose label
+  files are not `label_NNNN.npy` of the clip's frames, are not the frames
+  its record lists, or are not integer maps on DA3's grid;
+- a labelled frame without `glb_centroid`, or whose cloud holds another
+  number of points than the frame has pixels of valid depth;
+- a track with no foreground label on any frame, which would have no scene
+  graph;
+- a track's overlays that an earlier run wrote, unless `--overwrite` is
+  given. `--overwrite` replaces the track's own files and leaves every
+  other file.
+
+A clip that fails keeps the overlays an earlier run wrote: the stage writes
+into a hidden directory and replaces them only once every file is written.
+The stage runs every clip and exits with an error if one failed. It needs no
+extra.
+
+`python -m pipeline.export --help` lists the options.
+
 ## The viewer bundle stage
 
 ```bash
@@ -904,7 +986,7 @@ writes into `pc_vis/`:
   scene graph, `graph_frame_NNNN__<track>.json`;
 - per track, the scene graph through time, `temporal_graph__<track>.json`;
 - per frame, `hierarchy_frame_NNNN.json`, which relates the regions of two
-  tracks.
+  tracks. The export stage does not write it yet.
 
 `--tracks` names the tracks the viewer offers, in its order: `cholecseg8k`,
 `atlas_gt`, `gt_tracked`, `sam3d` or `sam3d_edge`. `--geometry` names the
