@@ -162,7 +162,12 @@ You need the frames as images, cut to the endoscope's view, and, if you
 have them, masks with a class table. The commands below take a clip from
 its frames to the viewer; each stage's section in
 [`docs/pipeline.md`](docs/pipeline.md) says what it reads, writes and
-refuses.
+refuses. The tracking stage of step 3 needs the `track` extra besides the
+install above:
+
+```bash
+pip install -e ".[recon3d,track]"
+```
 
 ```bash
 # 1. Import the frames, and the masks with their class table.
