@@ -1,7 +1,7 @@
 """Run the export stage: turn a track's labels and DA3's depth into the regions and scene graphs the viewer reads.
 
-`pipeline.export_labels` reads the track's labels: a dataset's GT classes, or the regions a tracking
-condition carried. For each labelled frame the stage writes `pc_vis/seg_frame_NNNN__<track>.json`, one
+`pipeline.export_labels` reads the track's labels: a dataset's or a user's GT classes, or the regions a
+tracking condition carried. For each labelled frame the stage writes `pc_vis/seg_frame_NNNN__<track>.json`, one
 label per point of the frame's DA3 cloud, and, for a frame with a foreground label,
 `pc_vis/graph_frame_NNNN__<track>.json`. It folds the scene graphs into
 `pc_vis/temporal_graph__<track>.json`, and records a tracked track's condition in
@@ -9,8 +9,8 @@ label per point of the frame's DA3 cloud, and, for a frame with a foreground lab
 run's only once every one is written. `docs/pipeline.md` lists what the stage refuses.
 
 Usage:
-    python -m pipeline.export --input-dir /path/to/clips --clips <clip> ... --track atlas_gt [--overwrite]
-    python -m pipeline.export --input-dir /path/to/clips --clips <clip> ... --track sam3d \\
+    python -m pipeline.export --input-dir /path/to/clips --clips <clip> ... --track atlas_gt|annotation [--overwrite]
+    python -m pipeline.export --input-dir /path/to/clips --clips <clip> ... --track sam3d|sam3d_edge|gt_tracked \\
         --tracks-root /path/to/tracks --tag track_rgb_<tag> [--overwrite]
 """
 
@@ -24,7 +24,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from pipeline.export_labels import ANNOTATION_TRACKS, SEED_INPUTS, annotation_labels, seeded_labels
+from pipeline.export_labels import (
+    ANNOTATION_SEEDED_TRACK, ANNOTATION_TRACKS, SEED_INPUTS, annotation_labels, annotation_seeded_labels,
+    seeded_labels)
 from surgical_core.geometry.valid import valid_depth_mask
 from surgical_core.viewer.glb import read_point_cloud_glb
 from surgical_core.viewer.graph_frame import build_graph_frame
@@ -32,7 +34,9 @@ from surgical_core.viewer.provenance import ANCHOR, Provenance, seeded
 from surgical_core.viewer.seg_frame import build_seg_frame
 from surgical_core.viewer.temporal_graph import build_temporal_graph
 
-TRACKS = (*ANNOTATION_TRACKS, *SEED_INPUTS)
+TRACKS = (*ANNOTATION_TRACKS, *SEED_INPUTS, ANNOTATION_SEEDED_TRACK)
+# The tracks that show a tracking condition, which `--tracks-root` and `--tag` name.
+CONDITION_TRACKS = (*SEED_INPUTS, ANNOTATION_SEEDED_TRACK)
 MANIFEST = "frame_manifest.json"
 BUNDLE = Path("exports", "mini_npz", "results.npz")
 # The keys of a manifest frame that a graph through time would put on its timeline, which is not built.
@@ -140,9 +144,10 @@ def export_clip(clip_dir: Path, track: str, tracks_root: Path | None = None, tag
                              f"and the clip is {dataset}")
         frames = annotation_labels(clip_dir, manifest, shape)
         provenance = {fl.frame: Provenance(track, ANCHOR) for fl in frames}
-    elif track in SEED_INPUTS:
+    elif track in CONDITION_TRACKS:
         label_dir = Path(tracks_root) / clip_dir.name / tag
-        labels = seeded_labels(label_dir, track, len(depth), shape)
+        labels = (seeded_labels(label_dir, track, len(depth), shape) if track in SEED_INPUTS
+                  else annotation_seeded_labels(label_dir, clip_dir, manifest, len(depth), shape))
         frames = labels.frames
         provenance = {fl.frame: seeded(track, fl.frame, labels.seed_frame) for fl in frames}
         record = track_source(label_dir, track, len(frames), labels.seed_info)
@@ -204,16 +209,17 @@ def main() -> None:
     ap.add_argument("--input-dir", required=True, help="The directory that holds the clips.")
     ap.add_argument("--clips", nargs="+", required=True, help="Clip directories under --input-dir.")
     ap.add_argument("--track", required=True, choices=TRACKS,
-                    help="The labels to export: a dataset's GT masks (atlas_gt) or a tracking condition whose seed "
-                         "was cut from normals (sam3d) or normals with edges (sam3d_edge).")
-    ap.add_argument("--tracks-root", help="Where each clip's conditions are. Needed for sam3d and sam3d_edge.")
+                    help="The labels to export: a dataset's GT masks (atlas_gt), a user's own masks (annotation), "
+                         "or a tracking condition whose seed was cut from normals (sam3d) or normals with edges "
+                         "(sam3d_edge), or taken from the clip's own mask (gt_tracked).")
+    ap.add_argument("--tracks-root", help="Where each clip's conditions are. Needed for a tracking condition.")
     ap.add_argument("--tag", help="The condition's directory name under each clip, track_<track-base>_<tag>. "
-                                  "Needed for sam3d and sam3d_edge.")
+                                  "Needed for a tracking condition.")
     ap.add_argument("--overwrite", action="store_true", help="Replace the track's overlays an earlier run wrote.")
     args = ap.parse_args()
     given = [a for a in (args.tracks_root, args.tag) if a]
-    if len(given) != (2 if args.track in SEED_INPUTS else 0):
-        raise SystemExit(f"--tracks-root and --tag name a tracking condition: {', '.join(SEED_INPUTS)} need both, "
+    if len(given) != (2 if args.track in CONDITION_TRACKS else 0):
+        raise SystemExit(f"--tracks-root and --tag name a tracking condition: {', '.join(CONDITION_TRACKS)} need both, "
                          f"{', '.join(ANNOTATION_TRACKS)} reads the clip's GT masks and takes neither")
     # Find the clips first: a mistyped clip name fails here, not halfway through the run.
     root = Path(args.input_dir)

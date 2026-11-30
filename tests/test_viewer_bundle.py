@@ -275,6 +275,57 @@ def test_an_atlas_clip_names_its_procedure_and_links_its_video(tmp_path):
     assert rec["tracks"][0]["instrument_ids"] == [1, 30, 41]
 
 
+def custom_clip(root, classes=None, **words):
+    """A user's own clip as `pipeline.import_clip` records it: timed by `timestamp_sec`, its class table inside."""
+    clip = make_clip(root, tracks=("annotation",), name="my_clip")
+    man = read(clip / "frame_manifest.json")
+    del man["video_id"]
+    for f in man["frames"]:
+        f["timestamp_sec"] = f.pop("native_frame") / 60
+    man.update(dataset="custom", classes=classes if classes is not None else [
+        {"id": 1, "name": "Esophagus", "color": [253, 189, 0], "instrument": False},
+        {"id": 2, "name": "Instrument", "color": [184, 61, 245], "instrument": True}], **words)
+    (clip / "frame_manifest.json").write_text(json.dumps(man))
+    return clip
+
+
+def test_a_custom_clip_names_itself_and_reads_its_tools_from_its_manifest(tmp_path):
+    clip = custom_clip(tmp_path / "in", dataset_name="TIGER", procedure="RAMIE esophagectomy", video="case_3")
+    rec = vb.bundle_clip(clip, tmp_path / "out", ["annotation"])
+    assert (rec["dataset_name"], rec["procedure"], rec["video"]) == ("TIGER", "RAMIE esophagectomy", "case_3")
+    assert rec["source_url"] is None
+    assert rec["tracks"][0]["instrument_ids"] == [2]
+    assert [f["time_s"] for f in rec["frames"]] == [0.0, 0.5, 1.0]
+    assert vb.write_catalog(tmp_path / "out")[0]["dataset_name"] == "TIGER"
+
+
+def test_a_custom_clip_without_a_dataset_name_is_called_custom(tmp_path):
+    rec = vb.bundle_clip(custom_clip(tmp_path / "in"), tmp_path / "out", ["annotation"])
+    assert (rec["dataset_name"], rec["procedure"], rec["video"]) == ("Custom", "", "")
+
+
+def test_a_custom_clip_without_a_class_list_is_refused(tmp_path):
+    clip = custom_clip(tmp_path / "in")
+    man = read(clip / "frame_manifest.json")
+    del man["classes"]
+    (clip / "frame_manifest.json").write_text(json.dumps(man))
+    with pytest.raises(ValueError, match="no `classes` list"):
+        vb.bundle_clip(clip, tmp_path / "out", ["annotation"])
+
+
+def test_a_custom_clip_whose_names_are_not_text_is_refused(tmp_path):
+    clip = custom_clip(tmp_path / "in", procedure=["<b>x</b>"])
+    with pytest.raises(ValueError, match="procedure must be text"):
+        vb.bundle_clip(clip, tmp_path / "out", ["annotation"])
+    assert not (tmp_path / "out" / "my_clip").exists()
+
+
+def test_the_annotation_track_is_refused_on_a_dataset_clip(tmp_path):
+    clip = make_clip(tmp_path / "in", dataset="atlas120k", tracks=("annotation",))
+    with pytest.raises(ValueError, match="track annotation labels custom classes"):
+        vb.bundle_clip(clip, tmp_path / "out", ["annotation"])
+
+
 def test_a_track_covers_only_the_frames_it_has_files_for(tmp_path):
     clip = make_clip(tmp_path / "in")
     (clip / "pc_vis" / "seg_frame_0001__sam3d.json").unlink()

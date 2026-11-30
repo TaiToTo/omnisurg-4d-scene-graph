@@ -22,6 +22,7 @@ a clip holds.
 | | [CholecSeg8k's crop](#the-cholecseg8k-crop-stage) | `pipeline.crop_cholecseg8k` | a cropped copy, `<clip>_crop/`, with `crop_info.json` |
 | | [LapEx](#the-lapex-extraction-stage) | `pipeline.extract_lapex` | `input_images/`, `seg_masks/`, `frame_manifest.json`, one frame per clip; `extraction_summary.json` beside the clips |
 | | [StereoMIS](#the-stereomis-extraction-stage) | `pipeline.extract_stereomis` | `input_images/`, `frame_manifest.json`; no GT masks |
+| | [a user's own clip](#the-import-stage-for-a-users-own-clip) | `pipeline.import_clip` | `input_images/`, `seg_masks/` for the frames with a mask, `frame_manifest.json` with the class table |
 | | [the D4D population](#the-d4d-population) | `pipeline.d4d_census`, then `pipeline.select_d4d_population` | the census; `d4d_meta/population.json` and `clips.txt` |
 | 2 · depth and camera poses | [DA3](#the-depth-stage) | `pipeline.depth` | `exports/mini_npz/results.npz`, `depth_raw/`, `depth_vis/`, `pc_vis/frame_NNNN.glb` |
 | | [DA3 on every clip of a population](#every-clip-of-a-population) | `pipeline.depth_population` | DA3's files without the clouds, for every clip |
@@ -30,6 +31,7 @@ a clip holds.
 | | [both models on every StereoMIS clip](#every-stereomis-clip-with-both-models) | `pipeline.depth_stereomis` | DA3's and Pi3X's files, for every usable clip |
 | | [D4D: DA3 on the frame nearest to each side's scan](#the-d4d-depth-and-seed-stages) | `pipeline.d4d_depth` | `--out`: `<key, / as __>__<side>.npz`, one per side |
 | 3 · regions | [tracking](#the-tracking-stage): one frame segmented, its regions followed | `pipeline.track` | `<tracks-root>/<clip>/track_<base>_<tag>/`: `label_NNNN.npy`, `seed_info.json` |
+| | [seeds from a user's own masks](#the-seeds-from-a-users-own-masks), for the tracking stage | `pipeline.seed_from_masks` | `<seeds-root>/<clip>/label_NNNN.npy` |
 | | [per-frame](#the-per-frame-segmentation-stage): every frame segmented on its own | `pipeline.per_frame` | `<tracks-root>/<clip>/track_rgb_<tag>/`: the same files |
 | | [one condition on every clip](#a-condition-on-every-clip-of-a-population) | `pipeline.condition_population` | the stage's files, for every clip |
 | | [the experiment plan](#the-experiment-plan) | `pipeline.experiment_plan` | nothing: it checks the plan and prints commands |
@@ -54,7 +56,9 @@ A clip is a directory with these files:
   ATLAS-120k mask holds the class id of each pixel, as `NNNNNN_class.png`.
   A CholecSeg8k mask holds the class colour of each pixel, as
   `NNNNNN_color_mask.png`. A LapEx mask holds the grey level of each
-  pixel's class, as `NNNNNN_class.png`.
+  pixel's class, as `NNNNNN_class.png`. A user's own clip's mask holds the
+  class id of each pixel, as `NNNNNN_class.png`, with the class table in
+  the manifest.
 - `frame_manifest.json`: the clip's record, written by the stage that took
   the clip from its dataset. Its `dataset` key names the dataset; a
   manifest without one belongs to CholecSeg8k.
@@ -494,6 +498,66 @@ clips and specimens, and gives `A`, `B`, `C` or `undecided`, as its module
 says. It refuses outputs scored on other regions, over other answer
 pixels, by other code, or on other pairs.
 
+## The import stage for a user's own clip
+
+```bash
+python -m pipeline.import_clip --frames /path/to/frames --fps 2 --out /path/to/clips --name my_clip \
+    [--masks /path/to/masks --mask-encoding id --classes classes.csv] \
+    [--dataset-name "My dataset"] [--procedure "Esophagectomy"] [--video case_01] [--overwrite]
+```
+
+The stage turns a user's own frames, and masks if there are any, into a
+clip that the later stages read. It is the extraction stage for a video
+that belongs to no dataset this repository knows. The user gives:
+
+- `--frames`: a directory of PNG or JPEG images, one per frame. Their names
+  sort in time order. Cut the frames to the endoscope's view first: the
+  depth stage turns a black border into points.
+- `--fps`: the rate of the given frames, not of the video they came from.
+  A frame every half second is `--fps 2`. Each frame's time is its index
+  divided by this rate.
+- `--masks`, optional: a directory of PNG masks. A mask has the stem of its
+  frame, `t0001.png` for `t0001.jpg`, and may be given for every frame or
+  for some. `--mask-encoding id` reads one channel, each pixel a class id,
+  or a palette PNG's indices as ids; `rgb` reads three channels, or a
+  palette PNG's colours, each pixel the colour of its class.
+- `--classes`, with the masks: a CSV with the header `id,name,r,g,b` and an
+  optional column `instrument`, 1 for a tool the viewer can hide. Id 0 is
+  background, whether the table lists it or not. In an RGB mask, black is
+  id 0 unless the table gives black to a class.
+
+The clip holds:
+
+- `input_images/NNNNNN.png`: the frames, numbered from 0 in name order.
+- `seg_masks/NNNNNN_class.png`: each mask as class ids, 8-bit, or 16-bit
+  when an id exceeds 255.
+- `frame_manifest.json`: `dataset` is `custom`; the class table under
+  `classes`; the dataset's name, the procedure and the video as given; and
+  per frame its source file, its time in `timestamp_sec` and whether it has
+  a mask in `has_gt`.
+
+The stage refuses:
+
+- fewer than two frames, two images with one stem, or frames of different
+  sizes;
+- a mask that is not a PNG, a mask without a frame of its stem, or a mask
+  of another size than its frame;
+- an id mask that is neither one channel nor a palette, an RGB mask that
+  is neither three channels nor a palette, or a mask that holds an id or a
+  colour the class table does not list;
+- a class table without a column of `id,name,r,g,b`, without a class, with
+  an id or a colour given twice, an id outside 0 to 65535, a colour outside
+  0 to 255, or an `instrument` other than 0 or 1;
+- masks without `--mask-encoding` and `--classes`, or `--classes` without
+  masks;
+- an `--fps` that is not positive;
+- a clip already under `--out`, unless `--overwrite` is given.
+
+The clip is written to a hidden directory and moved in only once every
+file is written, so a refused import leaves no clip.
+
+`python -m pipeline.import_clip --help` lists the options.
+
 ## The depth stage
 
 ```bash
@@ -518,7 +582,7 @@ longest side (`--process-res`). It writes into the clip:
 The stage refuses:
 
 - a clip without `crop_info.json`, unless it is an ATLAS-120k, a StereoMIS,
-  a D4D or a LapEx clip: a CholecSeg8k clip before the crop stage;
+  a D4D, a LapEx or a user's own clip: a CholecSeg8k clip before the crop stage;
 - a clip that already holds the stage's output. `--overwrite` replaces the
   stage's own files and leaves every other file;
 - an image OpenCV cannot read, unless `--no-glb` is given.
@@ -730,6 +794,31 @@ weights, `facebook/sam3`, download from Hugging Face on first use.
 
 `python -m pipeline.track --help` lists the options.
 
+## The seeds from a user's own masks
+
+```bash
+python -m pipeline.seed_from_masks --input-dir /path/to/clips --seeds-root /path/to/seeds \
+    --rule both_ways_from_centre [--clips <clip> ...] [--overwrite]
+python -m pipeline.track --input-dir /path/to/clips --tracks-root /path/to/tracks --tag gtseed \
+    --rule both_ways_from_centre --sam-input rgb --track-base rgb --seed-labels /path/to/seeds
+```
+
+The stage turns the mask of one frame of a user's own clip into the seed
+regions that the tracking stage carries through the clip. The seed frame is
+the frame the rule seeds: the centre frame for `both_ways_from_centre`, the
+first for `forward_from_first`. Pass the tracking stage the same rule. The
+stage resamples the seed frame's mask to DA3's grid, the nearest pixel.
+Each class becomes one region, whose id is the class id; background becomes
+-1. It writes `<seeds-root>/<clip>/label_NNNN.npy`, which the tracking
+stage reads through `--seed-labels`.
+
+The stage refuses:
+
+- a clip without DA3's bundle;
+- a seed frame without a mask in `seg_masks/`;
+- a mask with no class on DA3's grid;
+- a seed file that exists, unless `--overwrite` is given.
+
 ## The per-frame segmentation stage
 
 ```bash
@@ -891,8 +980,8 @@ python -m pipeline.track --input-dir /path/to/clips --tracks-root /path/to/track
 ## The export stage
 
 ```bash
-python -m pipeline.export --input-dir /path/to/clips --clips <clip> ... --track atlas_gt [--overwrite]
-python -m pipeline.export --input-dir /path/to/clips --clips <clip> ... --track sam3d \
+python -m pipeline.export --input-dir /path/to/clips --clips <clip> ... --track atlas_gt|annotation [--overwrite]
+python -m pipeline.export --input-dir /path/to/clips --clips <clip> ... --track sam3d|sam3d_edge|gt_tracked \
     --tracks-root /path/to/tracks --tag track_rgb_<tag> [--overwrite]
 ```
 
@@ -911,10 +1000,20 @@ stage reads. It reads DA3's bundle, each frame's DA3 cloud,
   clip, so a region keeps one id and one colour.
 - `sam3d_edge`: the same, for a seed cut from the normals with the edges
   burnt in (`--sam-input normal_edge`).
+- `annotation`: a user's own clip's masks, read with the class table its
+  manifest records ([The import stage for a user's own clip](#the-import-stage-for-a-users-own-clip)).
+  The frames with a mask are anchors; the others have no regions.
+- `gt_tracked`: a condition seeded from the clip's own masks, either by
+  `pipeline.seed_from_masks` ([The seeds from a user's own masks](#the-seeds-from-a-users-own-masks))
+  or by the workbench. Its regions are renumbered as `sam3d`'s are. Each
+  region is named after the class that covers most of it on the seed
+  frame, numbered when one class has several regions; a region over
+  background alone keeps `obj N`. Each region keeps its own colour, so two
+  regions of one class stay apart through time.
 
 `pipeline.export_labels.annotation_labels` reads a dataset's GT masks, with
-one reader per dataset, chosen by the manifest's `dataset` key. A dataset is
-added there.
+one reader per dataset, chosen by the manifest's `dataset` key: `atlas120k`
+or `custom`. A dataset is added there.
 
 For each labelled frame, the stage writes into `pc_vis/`:
 
@@ -936,8 +1035,8 @@ For the track, it writes:
 - `temporal_graph__<track>.json`: the scene graphs through time. A node
   lists the frames it is on and its series; a relation lists the frames it
   holds on. Its timeline of phases, actions and tools is empty.
-- `track_source__<track>.json`, for `sam3d` and `sam3d_edge`: the
-  condition's directory and its `seed_info.json`. The overlays' names do
+- `track_source__<track>.json`, for `sam3d`, `sam3d_edge` and
+  `gt_tracked`: the condition's directory and its `seed_info.json`. The overlays' names do
   not say which condition they show.
 
 The stage refuses:
@@ -947,14 +1046,18 @@ The stage refuses:
 - a manifest whose frames are not the bundle's, in order, or whose frames
   record a phase, a triplet or a tool, which the graph through time would
   leave out;
-- `atlas_gt` on a clip of another dataset; a clip whose GT flags disagree
-  with the masks on disk (`evalkit.inputs.gt_frames`), with no GT frame, or
-  with a mask id the class table lacks;
+- `atlas_gt` or `annotation` on a clip of another dataset; a clip whose GT
+  flags disagree with the masks on disk (`evalkit.inputs.gt_frames`), with
+  no GT frame, or with a mask id the class table lacks; a `custom` clip
+  whose manifest has no `classes` list;
 - for `sam3d` and `sam3d_edge`, a condition without `seed_info.json`; whose
   seed the tracking stage did not cut with SAM, or cut from another input
   than the track's; whose seed frame is not a labelled frame; or whose label
   files are not `label_NNNN.npy` of the clip's frames, are not the frames
   its record lists, or are not integer maps on DA3's grid;
+- for `gt_tracked`, the same checks of the condition, except that the seed
+  must come from a mask (`seed_source` `external` or `gt`), and a seed
+  frame without the clip's annotation, whose regions cannot be named;
 - a labelled frame without `glb_centroid`, or whose cloud holds another
   number of points than the frame has pixels of valid depth;
 - a track with no foreground label on any frame, which would have no scene
@@ -989,7 +1092,9 @@ writes into `pc_vis/`:
   tracks. The export stage does not write it yet.
 
 `--tracks` names the tracks the viewer offers, in its order: `cholecseg8k`,
-`atlas_gt`, `gt_tracked`, `sam3d` or `sam3d_edge`. `--geometry` names the
+`atlas_gt`, `annotation`, `gt_tracked`, `sam3d` or `sam3d_edge`. `annotation`
+is the masks of a user's own clip
+([The import stage for a user's own clip](#the-import-stage-for-a-users-own-clip)). `--geometry` names the
 reconstruction whose clouds the viewer draws, `da3` or `pi3x`. Under
 `--out` the stage writes:
 
@@ -1026,8 +1131,10 @@ The stage refuses:
 - a clip whose manifest does not list one frame per image, or does not give
   DA3's grid, the geometry source's grid, a frame's placement, or DA3's
   camera axes under `--geometry pi3x`;
-- a clip whose frames' times cannot be made, or whose dataset is neither
-  `atlas120k` nor `cholecseg8k`;
+- a clip whose frames' times cannot be made, or whose dataset is not
+  `atlas120k`, `cholecseg8k` or `custom`;
+- a `custom` clip whose manifest has no `classes` list, or whose dataset
+  name, procedure or video is not text;
 - a frame without its cloud, a cloud that is not a GLB of one float32 point
   list, or a cloud without one point per pixel;
 - an unknown track, a track named twice, a track of another dataset's

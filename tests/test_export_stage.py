@@ -14,7 +14,7 @@ from PIL import Image
 
 from pipeline import export, viewer_bundle
 from pipeline.export import export_clip
-from pipeline.export_labels import ANNOTATION_TRACKS, SEED_INPUTS, annotation_labels
+from pipeline.export_labels import ANNOTATION_SEEDED_TRACK, ANNOTATION_TRACKS, SEED_INPUTS, annotation_labels
 from surgical_core.viewer.provenance import PIPELINES
 from test_viewer_bundle import glb_bytes
 
@@ -140,7 +140,7 @@ def test_every_track_is_a_viewer_track_of_its_dataset_with_a_provenance():
     for track in export.TRACKS:
         assert track in PIPELINES
         assert viewer_bundle.TRACKS[track].dataset == ANNOTATION_TRACKS.get(track)
-    assert set(export.TRACKS) == set(ANNOTATION_TRACKS) | set(SEED_INPUTS)
+    assert set(export.TRACKS) == set(ANNOTATION_TRACKS) | set(SEED_INPUTS) | {ANNOTATION_SEEDED_TRACK}
 
 
 # An earlier run's overlays.
