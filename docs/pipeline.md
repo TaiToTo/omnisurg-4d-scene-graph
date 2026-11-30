@@ -31,6 +31,7 @@ a clip holds.
 | | [both models on every StereoMIS clip](#every-stereomis-clip-with-both-models) | `pipeline.depth_stereomis` | DA3's and Pi3X's files, for every usable clip |
 | | [D4D: DA3 on the frame nearest to each side's scan](#the-d4d-depth-and-seed-stages) | `pipeline.d4d_depth` | `--out`: `<key, / as __>__<side>.npz`, one per side |
 | 3 · regions | [tracking](#the-tracking-stage): one frame segmented, its regions followed | `pipeline.track` | `<tracks-root>/<clip>/track_<base>_<tag>/`: `label_NNNN.npy`, `seed_info.json` |
+| | [seeds from a user's own masks](#the-seeds-from-a-users-own-masks), for the tracking stage | `pipeline.seed_from_masks` | `<seeds-root>/<clip>/label_NNNN.npy` |
 | | [per-frame](#the-per-frame-segmentation-stage): every frame segmented on its own | `pipeline.per_frame` | `<tracks-root>/<clip>/track_rgb_<tag>/`: the same files |
 | | [one condition on every clip](#a-condition-on-every-clip-of-a-population) | `pipeline.condition_population` | the stage's files, for every clip |
 | | [the experiment plan](#the-experiment-plan) | `pipeline.experiment_plan` | nothing: it checks the plan and prints commands |
@@ -792,6 +793,31 @@ ViT-H weights, `sam_vit_h_4b8939.pth`, are downloaded by hand; SAM 3's
 weights, `facebook/sam3`, download from Hugging Face on first use.
 
 `python -m pipeline.track --help` lists the options.
+
+## The seeds from a user's own masks
+
+```bash
+python -m pipeline.seed_from_masks --input-dir /path/to/clips --seeds-root /path/to/seeds \
+    --rule both_ways_from_centre [--clips <clip> ...] [--overwrite]
+python -m pipeline.track --input-dir /path/to/clips --tracks-root /path/to/tracks --tag gtseed \
+    --rule both_ways_from_centre --sam-input rgb --track-base rgb --seed-labels /path/to/seeds
+```
+
+The stage turns the mask of one frame of a user's own clip into the seed
+regions that the tracking stage carries through the clip. The seed frame is
+the frame the rule seeds: the centre frame for `both_ways_from_centre`, the
+first for `forward_from_first`. Pass the tracking stage the same rule. The
+stage resamples the seed frame's mask to DA3's grid, the nearest pixel.
+Each class becomes one region, whose id is the class id; background becomes
+-1. It writes `<seeds-root>/<clip>/label_NNNN.npy`, which the tracking
+stage reads through `--seed-labels`.
+
+The stage refuses:
+
+- a clip without DA3's bundle;
+- a seed frame without a mask in `seg_masks/`;
+- a mask with no class on DA3's grid;
+- a seed file that exists, unless `--overwrite` is given.
 
 ## The per-frame segmentation stage
 
