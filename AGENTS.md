@@ -78,8 +78,8 @@ shape of another repo.
 ```
 omnisurg-4d-scene-graph/
 ├── LICENSE  README.md  pyproject.toml  (CITATION.cff: waits on the release)
-├── surgical_core/     atlas120k clip_time d4d geometry stereomis viewer
-│                      (cholec pointcloud: wait on the export stage)
+├── surgical_core/     atlas120k clip_time d4d geometry pointcloud stereomis viewer
+│                      (cholec: waits on the export stage's cholecseg8k track)
 ├── evalkit/           the evaluator, hashed into eval_code_sha with its class tables
 │   └── tools/         what reads scores, predictions, the class tables or the
 │                      condition names, never hashed: scores paired_stats
